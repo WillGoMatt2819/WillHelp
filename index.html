@@ -201,10 +201,10 @@ const RESUME_TARGETS = ["Student employment","CNA or nursing assistant","Patient
 /* ------------------------- storage ------------------------- */
 const KEY = "willhelp.student.v1";
 function blankState(){
-  return {v:2, demo:false, onboarded:false, textScale:1,
+  return {v:3, demo:false, onboarded:false, textScale:1,
     profile:{
-      about:{preferredName:"",legalName:"",useLegal:false,pronouns:"",email:"",phone:"",city:"Redding, CA",showEmail:true,showPhone:true,showCity:true},
-      education:{school:"Simpson University",program:"Bachelor of Science in Nursing (BSN)",enrolledConfirmed:true,fullTime:true,honorsOther:"",cohort:"",catalogYear:"",expectedGrad:"",prevEducation:"",gpa:"",showGpa:false,honors:"",path:{transfer:false,repeat:false,leave:false,partTime:false},courses:{}},
+      about:{preferredName:"",legalName:"",useLegal:false,pronouns:"",email:"",phone:"",city:"",showEmail:true,showPhone:true,showCity:true},
+      education:{school:"",program:"",programMap:"",enrolledConfirmed:false,fullTime:false,honorsOther:"",cohort:"",catalogYear:"",expectedGrad:"",prevEducation:"",gpa:"",showGpa:false,honors:"",path:{transfer:false,repeat:false,leave:false,partTime:false},courses:{}},
       experience:[], credentials:[], skills:[], languages:[],
       goals:{interests:"",interestsOther:"",jobTypes:"",jobTypesOther:"",availability:"",availabilityNote:"",locationsOther:"",shifts:"",commute:"",locations:"",start:"",budget:"",needNow:""},
       accomplishments:[]
@@ -221,9 +221,13 @@ function deepMerge(base,over){
   if(base&&typeof base==="object"){const o={...base};for(const k in over){o[k]=(k in base)?deepMerge(base[k],over[k]):over[k]}return o}
   return over!==undefined?over:base;
 }
-let state = deepMerge(blankState(), loadJSON(KEY)||{});
-if(state.demo){state=blankState()} /* retire old sample-student data from v0.1/v0.2 */
-if((state.v||1)<2){const E=state.profile.education;if(!E.school)E.school="Simpson University";if(!E.program||E.program==="BSN (pre-licensure)")E.program="Bachelor of Science in Nursing (BSN)";E.enrolledConfirmed=true;E.fullTime=true;if(!state.profile.about.city)state.profile.about.city="Redding, CA";state.v=2}
+function migrateState(s){
+  if(s.demo)return blankState();
+  if((s.v||1)<2){const E=s.profile.education;if(!E.school)E.school="Simpson University";if(!E.program||E.program==="BSN (pre-licensure)")E.program="Bachelor of Science in Nursing (BSN)";E.enrolledConfirmed=true;E.fullTime=true;if(!s.profile.about.city)s.profile.about.city="Redding, CA";s.v=2}
+  if((s.v||1)<3){const E=s.profile.education;if(Object.values(E.courses||{}).some(c=>c&&c.status))E.programMap="simpson-bsn";E.enrolledConfirmed=false;s.v=3}
+  return s;
+}
+let state = migrateState(deepMerge(blankState(), loadJSON(KEY)||{}));
 let DATA = deepMerge(SEED, {});
 let touring=false;
 function save(){if(touring)return;saveJSON(KEY,state)}
@@ -242,16 +246,17 @@ function toast(msg){document.querySelectorAll(".toast").forEach(x=>x.remove());c
 function currentStage(){const cur=DATA.curriculum;const C=state.profile.education.courses;if(!anyCourseData())return -1;
   const ip=cur.terms.findIndex(t=>cur.courses.some(c=>c.term===t.id&&(C[c.code]||{}).status==="in_progress"));if(ip>=0)return ip;
   if(cur.courses.every(c=>(C[c.code]||{}).status==="completed"))return cur.terms.length;return -1}
-function courseStatus(code){return state.profile.education.courses[code]?.status||""}
+function usesSimpsonMap(){return state.profile.education.programMap==="simpson-bsn"}
+function courseStatus(code){return usesSimpsonMap()?state.profile.education.courses[code]?.status||"":""}
 function done(code){return courseStatus(code)==="completed"}
 function active(code){const s=courseStatus(code);return s==="in_progress"||s==="completed"}
-function anyCourseData(){return Object.values(state.profile.education.courses).some(c=>c.status)}
+function anyCourseData(){return usesSimpsonMap()&&Object.values(state.profile.education.courses).some(c=>c.status)}
 function hasData(){const P=state.profile;return !!(P.about.preferredName||P.about.legalName||P.experience.length||P.credentials.length||P.accomplishments.length||state.docs.length)}
 function name(){return state.profile.about.preferredName.trim()}
 function heldKeys(){
   const s=new Set();
   state.profile.credentials.filter(c=>c.kind==="held").forEach(c=>{if(c.key&&(!c.expires||daysUntil(c.expires)>=0))s.add(c.key)});
-  const E=state.profile.education;if(E.enrolledConfirmed){s.add("enrolled");if(E.fullTime)s.add("su")}
+  const E=state.profile.education;if(E.enrolledConfirmed){if(/\bbsn\b|bachelor of science in nursing/i.test(E.program||""))s.add("enrolled");if(E.fullTime&&String(E.school||"").trim().toLowerCase()==="simpson university")s.add("su")}
   return s;
 }
 async function download(filename,text,mime){
@@ -272,7 +277,7 @@ function field(prompt,label,path,opt={}){
   const fx=opt.fix||(opt.type==="textarea"?"sentences":"first");
   const fixAttr=(["email","tel","date","number","select","password"].includes(opt.type)||fx==="none")?"":`data-fix="${fx}" spellcheck="true" autocapitalize="${fx==="words"?"words":"sentences"}"`;
   if(opt.type==="textarea") input=`<textarea id="${id}" data-bind="${path}" ${fixAttr} placeholder="${esc(opt.ph||"")}">${esc(v)}</textarea>`;
-  else if(opt.type==="select") input=`<select id="${id}" data-bind="${path}"><option value="">Choose</option>${opt.options.map(o=>{const [val,lab]=Array.isArray(o)?o:[o,o];return `<option value="${esc(val)}" ${val===v?"selected":""}>${esc(lab)}</option>`}).join("")}</select>`;
+  else if(opt.type==="select") input=`<select id="${id}" data-bind="${path}" ${opt.rerender?'data-rerender="1"':""}><option value="">${esc(opt.placeholder||"Choose")}</option>${opt.options.map(o=>{const [val,lab]=Array.isArray(o)?o:[o,o];return `<option value="${esc(val)}" ${val===v?"selected":""}>${esc(lab)}</option>`}).join("")}</select>`;
   else input=`<input id="${id}" type="${opt.type||"text"}" data-bind="${path}" ${fixAttr} value="${esc(v)}" placeholder="${esc(opt.ph||"")}" ${opt.auto?`autocomplete="${opt.auto}"`:""}>`;
   return `<label class="f" for="${id}">${prompt?`<span class="prompt">${esc(prompt)}</span>`:""}<span class="flabel">${esc(label)}${opt.optional===false?"":" (optional)"}</span>${input}</label>`;
 }
@@ -300,7 +305,7 @@ function nextSteps(){
   // upcoming application deadlines
   state.apps.forEach(a=>{if(a.deadline&&a.status!=="Closed"&&a.status!=="Applied"){const d=daysUntil(a.deadline);if(d>=0&&d<=21)steps.push({id:"app-"+a.id,priority:2,title:`${a.title} deadline in ${d} day${d===1?"":"s"}`,body:`Status: ${a.status}.`,link:"#apps",linkLabel:"Open tracker"})}});
   if(!steps.length){
-    steps.push({id:"where",priority:50,title:"Tell me where you are in school",body:"Tell me where you are in school, and I'll help you see what you can do now and what to prepare for next.",link:"#journey",linkLabel:"Set my place in school"});
+    steps.push({id:"where",priority:50,title:"Add your school details or browse without them",body:"Your school and program are optional. The Simpson course map is available only if it matches your program.",link:"#journey",linkLabel:"Choose a course map"});
     steps.push({id:"resume0",priority:51,title:"Start a résumé with what you have",body:"Even a name and one job is enough to get started. We can add more later.",link:"#create-resume",linkLabel:"Build my résumé"});
   }
   return steps.filter(s=>!state.dismissed.includes(s.id)).sort((a,b)=>a.priority-b.priority);
@@ -318,6 +323,9 @@ views.home = () => {
   const welcome = !state.onboarded ? `<div class="card tint"><h2 style="margin-top:0">Tell me a little about yourself, or jump right in.</h2>
     <p>You can add more whenever you're ready. Nothing you enter leaves this device.</p>
     ${field("Tell me what name you go by.","Preferred name","profile.about.preferredName",{auto:"given-name"})}
+    ${field("Optional. A city, region, or area helps you check the locations listed below.","City or region","profile.about.city",{fix:"first"})}
+    ${field("Optional. Add any school; you can also leave it blank.","School","profile.education.school",{fix:"words"})}
+    ${choice("","Nursing program","profile.education.program",OPT.programs)}
     <div class="row"><a class="btn" href="#journey" data-act="onboarded">Tell me where I am in school</a><button class="btn sec" data-act="onboarded">Jump right in</button></div>
     ${tourCTA()}
     <p class="note" style="margin-bottom:0">Using a shared or lab computer? <button class="btn ghost small" data-act="sharedon">Clear my information when I close the browser</button></p></div>` : "";
@@ -331,7 +339,7 @@ views.home = () => {
   ${welcome}${a2hs}
   <div class="actions">
     <a class="bigbtn" href="#create-resume">Build my résumé<span>Start from what you've shared</span></a>
-    <a class="bigbtn" href="#opps-jobs">Find a job<span>Local, with real requirements</span></a>
+    <a class="bigbtn" href="#opps-jobs">Explore jobs<span>Browse verified listings by type and area</span></a>
     <a class="bigbtn" href="#opps-funding">Help pay for school<span>Scholarships and aid</span></a>
     <a class="bigbtn" href="#create-rec">Request a recommendation<span>A clear packet for your recommender</span></a>
     <a class="bigbtn" href="#opps-bls">Find a class or certification<span>BLS, ACLS, CNA path</span></a>
@@ -387,14 +395,19 @@ function viewLicense(){
 views.journey = (sub) => {
   if(sub==="paperwork") return `<h1>My Nursing Journey</h1>${journeyTabs(sub)}${viewPaperwork()}`;
   if(sub==="license") return `<h1>My Nursing Journey</h1>${journeyTabs(sub)}${viewLicense()}`;
+  const mapPicker=field("This optional course map is based on one institution's published plan. Leave it unselected if it doesn't match your school or program.","Program-specific course map","profile.education.programMap",{type:"select",placeholder:"No course map selected",options:[["simpson-bsn","Simpson University BSN plan"]],optional:false,rerender:true});
+  if(!usesSimpsonMap())return `<h1>My Nursing Journey</h1>${journeyTabs("")}
+  <p class="lead">Track your own nursing-school progress without assuming every school uses the same schedule.</p>
+  <div class="card">${mapPicker}<p class="note">The Simpson BSN plan is optional and applies only if it matches your program. It is not a degree audit or a universal course sequence. You can still add your education and experience in <a href="#story-education">My Story</a>.</p></div>
+  <h2>General next steps</h2>${nextSteps().map(stepCard).join("")}`;
   const cur=DATA.curriculum; const c=state.profile.education.courses;
   const steps=nextSteps();
   const cs=currentStage();
   const stageBtns=cur.terms.map((t,i)=>`<button class="btn sec${cs===i?" picked":""}" aria-pressed="${cs===i}" data-act="stage" data-i="${i}">${cs===i?"✓ ":""}${esc(t.short)}<span class="note" style="margin-left:.4rem">${esc(t.label)}</span></button>`).join("")+`<button class="btn sec${cs===cur.terms.length?" picked":""}" aria-pressed="${cs===cur.terms.length}" data-act="stage" data-i="${cur.terms.length}">${cs===cur.terms.length?"✓ ":""}Graduated</button>`;
   const path=state.profile.education.path;
   return `<h1>My Nursing Journey</h1>${journeyTabs("")}
-  <p class="lead">Tell me where you are in school, and I'll help you see what you can do now and what to prepare for next.</p>
-  <div class="card">${checkbox("I'm currently enrolled in Simpson's BSN program","profile.education.enrolledConfirmed")}${checkbox("I'm a full-time student","profile.education.fullTime")}<p class="note" style="margin:0">Opportunity matches only count enrollment when you check these.</p></div>
+  <p class="lead">Tell me where you are in the Simpson University BSN plan. This optional course map is specific to that program and may not match your cohort.</p>
+  <div class="card">${mapPicker}${checkbox("I'm currently enrolled in the nursing program listed in My Story","profile.education.enrolledConfirmed")}${checkbox("I'm a full-time student","profile.education.fullTime")}<p class="note" style="margin:0">Enrollment-based matches only count after you confirm your program. Simpson-specific opportunities also require the matching school and enrollment criteria.</p></div>
   <div class="card"><h2 style="margin-top:0">Where are you right now?</h2>
   <p class="note">Pick the closest one. I'll propose a schedule from Simpson's published plan and you confirm or change it below.</p>
   <div class="stage-list">${stageBtns}</div>
@@ -435,8 +448,15 @@ function goalsList(k){const g=state.profile.goals;return (g[k]||"").split(", ").
 function goalMatches(r){
   const out=[]; const g=state.profile.goals;
   if(r.jobType&&goalsList("jobTypes").includes(r.jobType))out.push(`Matches a job type you picked: ${r.jobType}`);
-  const locs=goalsList("locations"); if(r.location&&locs.some(l=>r.location.toLowerCase().includes(l.toLowerCase())))out.push("In a location you picked");
+  const locs=goalsList("locations");if(!locs.length&&state.profile.about.city)locs.push(state.profile.about.city);
+  if(r.location&&locs.some(l=>areaMatches(r.location,l)))out.push("In a location you picked");
   return out;
+}
+function areaMatches(listing,area){
+  if(!listing||!area)return false;
+  if(/statewide|nationwide|online|remote/i.test(listing))return true;
+  const terms=area.split(/[,;|]/).map(s=>s.trim()).filter(s=>s.length>=3&&!/^[A-Z]{2}$/i.test(s));
+  return terms.some(term=>listing.toLowerCase().includes(term.toLowerCase()));
 }
 function goalWarnings(r){
   const out=[]; const g=state.profile.goals;
@@ -459,14 +479,14 @@ const PRECEP_Q=["What does a typical shift schedule look like?","Will I follow m
 const APP_NOTES=["Sent my application","Asked for a reference","Follow up by email in one week","Interview scheduled","Send a thank-you note after the interview","Waiting to hear back","Need to finish my résumé first","Need to renew BLS first"];
 function stageLabel(){const t=DATA.curriculum.terms.slice().reverse().find(t=>DATA.curriculum.courses.some(c=>c.term===t.id&&courseStatus(c.code)==="in_progress"));return t&&t.id!=="pre"?(/^Adult/.test(t.short)?t.short:t.short.charAt(0).toLowerCase()+t.short.slice(1)):""}
 function summarySuggestions(d){
-  const P=state.profile,E=P.education; const school=E.school||"Simpson University"; const st=stageLabel(); const tgt=d.target.toLowerCase();
+  const P=state.profile,E=P.education; const school=E.school||""; const st=stageLabel(); const tgt=d.target.toLowerCase();
   const avail=P.goals.availability&&!/not working/i.test(P.goals.availability)?P.goals.availability.toLowerCase():"";
   const exps=P.experience.map(e=>e.title).filter(Boolean).slice(0,2).map(x=>x.toLowerCase());
   const langs=P.languages.map(l=>l.name).filter(n=>n&&n!=="English");
   const ints=(P.goals.interests||"").split(", ").filter(x=>x&&x!=="Not sure yet").slice(0,2).map(x=>x.toLowerCase());
   const out=[];
-  if(/new graduate/i.test(d.target)) out.push(`Graduating ${E.program||"BSN"} student at ${school} seeking a new graduate RN residency${ints.length?` in ${ints.join(" or ")}`:""}.`);
-  else out.push(`Nursing student at ${school}${st?`, currently in my ${st}`:""}, looking for a ${tgt} role${avail?` (${avail})`:""}.`);
+  if(/new graduate/i.test(d.target)) out.push(`Graduating ${E.program||"nursing program"} student${school?` at ${school}`:""} seeking a new graduate RN residency${ints.length?` in ${ints.join(" or ")}`:""}.`);
+  else out.push(`Nursing student${school?` at ${school}`:""}${st?`, currently in my ${st}`:""}, looking for a ${tgt} role${avail?` (${avail})`:""}.`);
   if(exps.length) out.push(`Nursing student with experience as a ${exps.join(" and ")}, ready to bring that work ethic to a ${tgt} role.`);
   out.push(`Dependable, team-focused nursing student${langs.length?` who speaks ${langs.join(" and ")}`:""}${ints.length?`, with a strong interest in ${ints.join(" and ")}`:""}.`);
   return out;
@@ -474,7 +494,7 @@ function summarySuggestions(d){
 function accStarters(type){
   const t=type||""; const out=[];
   if(/Clinical/.test(t)) DATA.curriculum.courses.filter(c=>c.clinicalPossible&&active(c.code)).forEach(c=>out.push(`During my ${c.nick} clinical, I noticed `));
-  const m={"Simulation moment":"During a simulation in the Simpson sim lab, I ","Safety catch":"I noticed a possible safety issue when ","Leadership":"I led ","Teamwork":"Our team needed to ","Service or volunteering":"I volunteered with ","Mission trip":"On a mission trip to ","Growth or overcoming a challenge":"Something that was hard for me was ","Patient education":"I taught a patient about ","Award":"I received this award for ","Scholarship":"I was awarded this scholarship for ","Dean's List or academic honor":"I earned this by ","Project":"I worked on a project about ","Research or poster":"My research or poster looked at ","Presentation":"I presented on ","Peer tutoring or mentoring":"I helped a classmate understand ","Club or student government":"As a member, I ","Athletics":"As an athlete, I learned ","Military achievement":"While serving, I ","Language skill used":"I used my language skills to help ","Interview story":"A time I'm proud of is when "};
+  const m={"Simulation moment":"During a simulation in my nursing program, I ","Safety catch":"I noticed a possible safety issue when ","Leadership":"I led ","Teamwork":"Our team needed to ","Service or volunteering":"I volunteered with ","Mission trip":"On a mission trip to ","Growth or overcoming a challenge":"Something that was hard for me was ","Patient education":"I taught a patient about ","Award":"I received this award for ","Scholarship":"I was awarded this scholarship for ","Dean's List or academic honor":"I earned this by ","Project":"I worked on a project about ","Research or poster":"My research or poster looked at ","Presentation":"I presented on ","Peer tutoring or mentoring":"I helped a classmate understand ","Club or student government":"As a member, I ","Athletics":"As an athlete, I learned ","Military achievement":"While serving, I ","Language skill used":"I used my language skills to help ","Interview story":"A time I'm proud of is when "};
   if(m[t])out.push(m[t]);
   return out.concat(["The situation was ","My part was ","The result was ","What I learned was "]);
 }
@@ -487,22 +507,21 @@ function relOptions(){
   return [...new Set(o)];
 }
 function oppOptions(){
-  return [...new Set(state.apps.map(a=>a.title).filter(Boolean).concat(["the HCAI Bachelor of Science Nursing Scholarship","a Simpson University scholarship","a student nurse externship","a hospital nursing assistant job","my preceptorship placement","a new graduate RN residency","a graduate nursing program"]))];
+  return [...new Set(state.apps.map(a=>a.title).filter(Boolean).concat(["a nursing scholarship","a student nurse externship","a hospital nursing assistant job","my preceptorship placement","a new graduate RN residency","a graduate nursing program","a healthcare internship"]))];
 }
 
 /* ---------- My Story ---------- */
-/* ------------------------- My Story options (Simpson students and new grads) ------------------------- */
+/* ------------------------- My Story options ------------------------- */
 const OPT = {
   pronouns:["she/her","he/him","they/them","Prefer not to say"],
-  cities:["Redding, CA","Anderson, CA","Shasta Lake, CA","Palo Cedro, CA","Cottonwood, CA","Red Bluff, CA","Burney, CA","Weaverville, CA","Corning, CA","Chico, CA","Mount Shasta, CA"],
   cohorts:["Fall 2023 cohort","Spring 2024 cohort","Fall 2024 cohort","Spring 2025 cohort","Fall 2025 cohort","Spring 2026 cohort","Fall 2026 cohort","Spring 2027 cohort"],
   catalogYears:["2023-2024","2024-2025","2025-2026","2026-2027"],
-  programs:["Bachelor of Science in Nursing (BSN)","RN to BSN","Pre-nursing"],
+  programs:["Associate Degree in Nursing (ADN)","Bachelor of Science in Nursing (BSN)","RN to BSN","Accelerated BSN","Practical nursing (LPN/LVN)","Graduate nursing program","Doctor of Nursing Practice (DNP)","Pre-nursing"],
   honors:["Dean's List","President's List","Honors program","Scholarship recipient","Academic all-conference (athletics)"],
   prevEd:["Shasta College","Butte College","College of the Siskiyous","Another community college","Another university","High school diploma","GED","CNA training program","EMT course","Medical assistant program","Military training"],
   months:["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"],
   roleTitles:{
-    employment:["CNA / nursing assistant","Caregiver / home care aide","Medical assistant","EMT","Patient sitter","Unit clerk","Phlebotomist","Receptionist / front desk","Barista","Server","Host","Cook / kitchen staff","Cashier","Retail associate","Customer service representative","Childcare / nanny","Tutor","Lifeguard","Camp counselor","Warehouse associate","Delivery driver","Office assistant","Farm or ranch work"],
+    employment:["CNA / nursing assistant","Patient care technician","Nurse extern / intern","Caregiver / home care aide","Home health aide","Hospice aide","Medical assistant","Emergency department technician","Behavioral health technician","Dialysis technician","Rehabilitation aide","EMT","Patient sitter","Unit clerk","Medical scribe","Patient access / registration","Phlebotomist","Clinical research assistant","Community health worker","Pharmacy technician","Receptionist / front desk","Barista","Server","Host","Cook / kitchen staff","Cashier","Retail associate","Customer service representative","Childcare / nanny","Tutor","Lifeguard","Camp counselor","Warehouse associate","Delivery driver","Office assistant","Farm or ranch work"],
     military:["Hospital corpsman","Combat medic (68W)","Aerospace medical technician (4N0X1)","Other military medical","Infantry","Logistics / supply","Administration","Mechanic / maintenance","Communications","Military police"],
     volunteer:["Hospital volunteer","Church or ministry volunteer","Mission trip team member","Food bank volunteer","Youth leader","Coach","Community health event volunteer","Animal shelter volunteer","Tutor or mentor","Disaster relief volunteer"],
     leadership:["Club officer","Student government","Team captain","Peer mentor","Resident assistant (RA)","Small group leader","Shift lead","Event organizer","Class representative"],
@@ -516,7 +535,7 @@ const OPT = {
   langs:["Spanish","Hmong","Punjabi","Mien","Lao","Tagalog","Vietnamese","Mandarin","Cantonese","Korean","Japanese","Hindi","Urdu","Arabic","Farsi (Persian)","Russian","Ukrainian","Armenian","Portuguese","French","German","Italian","Khmer","Thai","American Sign Language (ASL)","English"],
   langLevels:["Native or first language","Fluent","Conversational","Basic","Medical phrases only","Learning"],
   interests:["Medical-surgical","Telemetry / cardiac","ICU / critical care","Emergency","Labor and delivery","Mother-baby / postpartum","NICU","Pediatrics","Mental health / behavioral health","Operating room / perioperative","PACU / recovery","Oncology","Orthopedics / neuro","Home health","Hospice and palliative care","Long-term care / skilled nursing","Public or community health","School nursing","Rural or critical access nursing","Military nursing","Not sure yet"],
-  jobTypes:["CNA / nursing assistant","Patient sitter / safety observer","Unit clerk / health unit coordinator","Patient care technician","Student nurse extern","Medical assistant","Phlebotomist","EMT","Emergency department technician","Monitor / telemetry technician","Patient transporter","Medical scribe","Patient access / registration","Caregiver / home care aide","Campus job (tutor, lab assistant)","Summer healthcare internship","New grad RN residency","Per diem RN (after licensure)"],
+  jobTypes:["Nurse intern / extern","CNA / nursing assistant","Patient care technician","Home health or hospice aide","Behavioral health technician","Emergency department technician","Dialysis technician","Rehabilitation aide","Medical assistant","Phlebotomist","EMT / paramedic","Monitor / telemetry technician","Patient transporter","Medical scribe","Patient access / registration","Clinical research assistant","Community health worker","Pharmacy technician","School health assistant","Campus job (tutor, lab assistant)","Healthcare internship","New graduate RN residency","Per diem RN (after licensure)","Non-healthcare student employment"],
   hours:["Up to 8 hours a week","8 to 16 hours a week","16 to 24 hours a week","More than 24 hours a week","Weekends only","One 12-hour shift a week","Two 12-hour shifts a week","Summer and school breaks only","Per diem (when I'm available)","Not working during school"],
   shifts:["Days","Evenings","Nights","Weekends","Flexible"],
   accTypes:["Award","Scholarship","Dean's List or academic honor","Project","Research or poster","Presentation","Teamwork","Leadership","Service or volunteering","Mission trip","Growth or overcoming a challenge","Clinical moment (no patient details)","Simulation moment","Patient education","Safety catch","Peer tutoring or mentoring","Club or student government","Athletics","Military achievement","Language skill used","Interview story"]
@@ -603,7 +622,7 @@ views.story = (sub) => {
   const nav=next?`<div class="row" style="margin-top:1.2rem"><a class="btn green" href="#story-${next[0]}" data-act="savesection">Save and continue</a><a class="btn ghost" href="#story-${next[0]}">Skip for now</a></div>`
     :`<div style="margin-top:1.2rem"><button class="btn green wide" data-act="savestory">Save my story</button></div>`;
   return `<h1>My Story</h1><p class="lead">Tell me once. WillHelp reuses this in your documents, job matches, and next steps. Share as much or as little as you want. That's enough to get started.</p>
-  <p class="note">I've filled in the Simpson basics for you. Change anything that isn't right. Spelling and capitals get fixed when you leave a field.</p>${tabs}<div class="card">${storySection(sub)}${nav}</div>`;
+  <p class="note">School, program, and location are optional. Type your own or leave them blank. Spelling and capitals get fixed when you leave a field.</p>${tabs}<div class="card">${storySection(sub)}${nav}</div>`;
 };
 function listEditor(arr, kind){
   return state.profile[arr].map((it,i)=>`<div class="list-item">${kind(it,i)}<button class="btn ghost small" data-act="rm" data-arr="${arr}" data-i="${i}">Remove</button></div>`).join("");
@@ -617,17 +636,18 @@ function storySection(sub){
     ${checkbox("Use my legal name on documents instead of my preferred name",p+".about.useLegal")}
     ${field("","Email",p+".about.email",{type:"email",auto:"email"})}
     ${field("","Phone",p+".about.phone",{type:"tel",auto:"tel"})}
-    ${choice("A general area is plenty.","City or general location",p+".about.city",OPT.cities)}
+    ${field("A city or general area is plenty.","City or region",p+".about.city",{fix:"first"})}
     <h3>Show on my documents</h3>
     ${checkbox("Email",p+".about.showEmail")}${checkbox("Phone",p+".about.showPhone")}${checkbox("City",p+".about.showCity")}`;
   case "education": return `<h2 style="margin-top:0">My education</h2>
-    ${checkbox("I'm currently enrolled in Simpson's BSN program",p+".education.enrolledConfirmed")}${checkbox("I'm a full-time student",p+".education.fullTime")}
+    ${checkbox("I'm currently enrolled in the nursing program listed here",p+".education.enrolledConfirmed")}${checkbox("I'm a full-time student",p+".education.fullTime")}
     ${field("","School",p+".education.school",{fix:"words"})}
     ${choice("","Program",p+".education.program",OPT.programs)}
+    <p class="note">School and program are optional and can be typed in. Any course map or requirements shown elsewhere are school-specific, not universal.</p>
     ${choice("If you know it.","Cohort",p+".education.cohort",OPT.cohorts,{otherLabel:"Other or not sure"})}
     ${choice("","Catalog year",p+".education.catalogYear",OPT.catalogYears,{otherLabel:"Other or not sure"})}
     ${field("","Expected graduation",p+".education.expectedGrad",{type:"date"})}
-    ${field("Tell me about school before Simpson, if any.","Previous education",p+".education.prevEducation",{type:"textarea"})}
+    ${field("Tell me about earlier education or training, if any.","Previous education",p+".education.prevEducation",{type:"textarea"})}
     ${quickAdd("Quick add previous education",p+".education.prevEducation",OPT.prevEd)}
     ${field("","GPA",p+".education.gpa",{ph:"3.45"})}${checkbox("Show GPA on documents",p+".education.showGpa")}
     ${chips("Any honors?","Honors",p+".education.honors",OPT.honors,p+".education.honorsOther","Another honor? Type it here")}
@@ -647,7 +667,7 @@ function storySection(sub){
       ${sel("Type",`profile.experience.${i}.type`,EXP_TYPES)}
       ${choice("","Role or title",`profile.experience.${i}.title`,OPT.roleTitles[e.type||"employment"]||[],{optional:false})}
       ${field("","Organization",`profile.experience.${i}.org`,{fix:"words"})}
-      ${choice("","Location",`profile.experience.${i}.location`,OPT.cities)}
+      ${field("","City or region",`profile.experience.${i}.location`,{fix:"first"})}
       <div class="grid two">${monthYear("Start",`profile.experience.${i}.start`,false)}${monthYear("End",`profile.experience.${i}.end`,true)}</div>
       ${field("In your own words, one per line.","What you did",`profile.experience.${i}.bullets`,{type:"textarea"})}
       ${pol.length?`<div class="sugg-box"><b>Want it to sound a little stronger?</b>${pol.map(([j,l,pl])=>`<div class="sugg-row"><span><span class="note">You wrote:</span> ${esc(l)}<br><span class="note">Suggested:</span> <b>${esc(pl)}</b></span><button type="button" class="btn small sec" data-act="usepolish" data-i="${i}" data-j="${j}" data-text="${esc(pl)}">Use this</button></div>`).join("")}</div>`:""}
@@ -680,8 +700,8 @@ function storySection(sub){
     ${field("Tell me what hours would realistically work around school.","Hours I could work",p+".goals.availability",{type:"select",options:OPT.hours})}
     ${field("","Anything else about your schedule?",p+".goals.availabilityNote",{ph:"Example: No Tuesdays, clinical days change each semester"})}
     ${chips("Which shifts work for you?","Preferred shifts",p+".goals.shifts",OPT.shifts)}
-    ${field("","Commute limit",p+".goals.commute",{type:"select",options:["Redding only","Up to 20 minutes","Up to 40 minutes","Up to an hour","Online only"]})}
-    ${chips("Where would you work?","Preferred locations",p+".goals.locations",OPT.cities.map(c=>c.replace(", CA","")),p+".goals.locationsOther")}
+    ${field("","Commute limit",p+".goals.commute",{type:"select",options:["Within my chosen area","Up to 20 minutes","Up to 40 minutes","Up to an hour","Online only"]})}
+    ${field("Enter any city, region, or area you'd consider. The directory uses only stated listing locations and doesn't estimate distance.","Preferred work area",p+".goals.locations",{fix:"first",ph:"Example: Portland, OR or Shasta County"})}
     ${field("Tell me what you'd feel comfortable spending, or I can start with free options.","Budget for extra training",p+".goals.budget",{type:"select",options:["Free options only","Up to $50","Up to $150","Up to $300","More if it clearly helps"]})}`;
   case "accomplishments": return `<h2 style="margin-top:0">My accomplishments</h2>
     <p>Awards, projects, and moments of teamwork, growth, service, or leadership. These become interview stories and recommendation material.</p>
@@ -742,7 +762,7 @@ function buildResumeHTML(doc){
   h+=doc.summary?`<p>${esc(doc.summary)}</p>`:`<p>${ph("Optional: a one or two sentence summary. Pick one above or write your own")}</p>`;
   // Education
   const E=P.education;
-  h+=`<h2>Education</h2><div class="ent"><b>${E.program?esc(E.program):ph("Program")}</b>, ${E.school?esc(E.school):ph("School")}${/simpson/i.test(E.school||"")?", Redding, CA":""}<br>${E.expectedGrad?"Expected graduation: "+fmtDate(E.expectedGrad):ph("Expected graduation date")}`;
+  h+=`<h2>Education</h2><div class="ent"><b>${E.program?esc(E.program):ph("Program")}</b>, ${E.school?esc(E.school):ph("School")}<br>${E.expectedGrad?"Expected graduation: "+fmtDate(E.expectedGrad):ph("Expected graduation date")}`;
   const gpaOn=E.showGpa?!ex.has("gpa"):(doc.includeClassroom||[]).includes("gpa");
   if(E.gpa&&gpaOn)h+=`<br>GPA: ${esc(E.gpa)}`;
   {const hon=[E.honors,E.honorsOther].filter(Boolean).join(", ");if(hon)h+=`<br>Honors: ${esc(hon)}`;}
@@ -864,12 +884,12 @@ function recPacket(){
 
 /* ----- CNA equivalency ----- */
 function viewCNA(){
-  const c=state.cna; const f=done("NURS 2310");
-  const checks=[["train","Confirm my training qualifies (CDPH says current or recent students need a sealed school letter confirming equivalent training, including at least Fundamentals of Nursing)"],["docs","Request official documentation from Simpson"],["app","Review the current CDPH application form and instructions on the CDPH site"],["fp","Check current fingerprint (Live Scan) requirements and cost"],["review","Wait for CDPH review"],["exam","Follow CDPH's competency exam instructions"],["verify","Confirm certification is issued and look it up on the state verification site"]];
+  const c=state.cna, f=usesSimpsonMap()&&done("NURS 2310");
+  const checks=[["train","Confirm with CDPH that my training qualifies; its current instructions specify the required coursework and school documentation"],["docs","Ask my nursing school whether it can provide the required official documentation"],["app","Review the current CDPH application form and instructions"],["fp","Check current fingerprint (Live Scan) requirements and cost"],["review","Wait for CDPH review"],["exam","Follow CDPH's competency exam instructions"],["verify","Confirm certification is issued and look it up on the state verification site"]];
   if(!c.letter){c.letter=cnaLetter();c.letterHash=FP.cna()}
-  return `<h1>CNA equivalency path</h1>
-  ${f?`<p class="lead">Your nursing coursework may give you another path toward CNA certification. Tell me whether you'd like help checking the requirements.</p>`:`<p class="lead">This path usually opens after Foundations. You can look ahead now.</p>`}
-  <div class="ctx">Requirement published by the California Department of Public Health. Last checked ${fmtDate("2026-11-16")}. Qualifying coursework may support an equivalency application. It does not automatically make you certified.</div>
+  return `<h1>California CNA equivalency path</h1>
+  ${f?`<p class="lead">Your Simpson BSN coursework may give you a path to apply for California CNA certification. Confirm your specific coursework and current requirements with CDPH.</p>`:`<p class="lead">This is an optional California-specific pathway. Eligibility depends on your coursework and CDPH review; it does not apply to every student or state.</p>`}
+  <div class="ctx">Based on California Department of Public Health (CDPH) requirements, last checked ${fmtDate("2026-11-16")}. A school letter or qualifying coursework does not automatically make you certified.</div>
   <div class="card"><h2 style="margin-top:0">Where I am</h2>
    <div class="status-track">${CNA_STEPS.map((s,i)=>`<span class="${i<c.step?"done":i===c.step?"cur":""}">${esc(s)}</span>`).join("")}</div>
    <label class="f"><span class="flabel">Current step</span><select data-cnastep>${CNA_STEPS.map((s,i)=>`<option value="${i}" ${i===c.step?"selected":""}>${esc(s)}</option>`).join("")}</select></label>
@@ -880,18 +900,20 @@ function viewCNA(){
    <p class="note">CDPH contact listed on its forms: (916) 327-2445, cna@cdph.ca.gov. Use the official forms on the CDPH site; WillHelp doesn't copy procedures that may change. If instructions conflict, ask CDPH before you mail anything.</p>
    <div class="warnbox">Don't enter your Social Security number, background details, or fingerprint information in WillHelp.</div></div>
   <div class="card"><h2 style="margin-top:0">Request for school documentation</h2>
-   <p class="note">A draft to the School of Nursing or Registrar. Ask who handles this at Simpson before sending. Edit freely.</p>
+   <p class="note">A draft to your nursing school or Registrar. Confirm your school can provide the documentation CDPH currently requires. Edit freely.</p>
    ${c.letterHash&&c.letterHash!==FP.cna()?staleNote("Your name, contact, or school details changed since this letter was written.","resetcna"):""}
    <textarea data-cnaletter aria-label="Letter to your school" style="min-height:260px">${esc(c.letter)}</textarea>
    <div class="row" style="margin-top:.5rem"><button class="btn" data-act="copycna">Copy</button><button class="btn sec" data-act="resetcna">Rebuild from my story</button></div></div>`;
 }
 function cnaLetter(){
   const A=state.profile.about,E=state.profile.education; const nm=A.legalName||A.preferredName;
+  const isSimpson=String(E.school||"").trim().toLowerCase()==="simpson university";
+  const course=usesSimpsonMap()&&done("NURS 2310")?"I've completed NURS 2310, Foundations of Nursing & Professional Seminar.":"[Add the coursework you completed]";
   return `Hello,
 
-I'm a nursing student in the ${E.program||"BSN program"} at ${E.school||"Simpson University"}${E.cohort?" ("+E.cohort+")":""}. I'm exploring the California CDPH equivalency path for CNA certification.
+I'm a nursing student${E.program?` in the ${E.program}`:""}${E.school?` at ${E.school}`:""}${E.cohort?" ("+E.cohort+")":""}. I'm exploring the California CDPH equivalency path for CNA certification.
 
-CDPH's instructions ask current or recent students for a sealed letter from their school confirming equivalent training, including completion of at least Fundamentals of Nursing. Could you tell me who at Simpson prepares this letter and what you need from me? ${done("NURS 2310")?"I've completed NURS 2310, Foundations of Nursing & Professional Seminar.":"[Add the course you completed]"} I understand the school decides whether my coursework qualifies.
+CDPH's current instructions should be checked directly. They may require official school documentation confirming specific equivalent training. Could you tell me whether ${isSimpson?"Simpson University":"our school"} can provide the documentation required and what information you need from me? ${course} I understand CDPH decides whether my coursework qualifies.
 
 Thank you,
 ${nm||"[Your legal name]"}${A.email?"\n"+A.email:""}${A.phone?"\n"+A.phone:""}`;
@@ -901,13 +923,13 @@ ${nm||"[Your legal name]"}${A.email?"\n"+A.email:""}${A.phone?"\n"+A.phone:""}`;
 function viewPrecep(){
   const p=state.precep, S=DATA.settings;
   if(p.interests&&!state.profile.goals.interests){state.profile.goals.interests=p.interests;p.interests="";save()}
-  const checks=[["proc","Read Simpson's preceptorship process"],["coord","Confirm who the placement coordinator is"],["resume","Update my résumé"],["stmt","Write a short statement of interest"],["examples","Collect two or three examples from clinical"],["refs","Ask references early"],["prereq","Check prerequisites (immunizations, BLS, background, site requirements)"],["questions","Prepare questions about schedule and learning goals"]];
+  const checks=[["proc","Read my school's preceptorship process"],["coord","Confirm who arranges placements and who to contact"],["resume","Update my résumé"],["stmt","Write a short statement of interest"],["examples","Collect two or three examples from clinical"],["refs","Ask references early"],["prereq","Check prerequisites (immunizations, BLS, background, site requirements)"],["questions","Prepare questions about schedule and learning goals"]];
   return `<h1>Preceptorship preparation</h1>
-  <p class="lead">Tell me what kind of nursing you'd like to explore in your preceptorship. We can get your materials ready and check how Simpson handles placements.</p>
-  <div class="card ${S.precepTiming?"":"tint"}"><h2 style="margin-top:0">Simpson's timeline</h2>
-   ${S.precepTiming?`<p>${esc(S.precepTiming)}</p><p class="note">Configured by the School of Nursing in WillHelp's admin settings.</p>`:`<p><span class="badge b-warn">Unconfirmed</span> Placement timing and deadlines haven't been configured yet. Ask the placement coordinator or your course faculty.</p>`}
+  <p class="lead">Plan for a preceptorship using your interests and questions. Placement requirements and processes vary by school; WillHelp cannot request or confirm a placement for you.</p>
+  <div class="card ${S.precepTiming?"":"tint"}"><h2 style="margin-top:0">Confirm your school's process</h2>
+   ${S.precepTiming?`<p>${esc(S.precepTiming)}</p><p class="note">Institution-specific information. Confirm it with your program.</p>`:`<p><span class="badge b-warn">Not configured</span> No school-specific timeline or placement process is provided here. Ask your program about deadlines, required materials, approved sites, and who arranges placements before contacting a site.</p>`}
    ${S.precepCoordinator?`<p><b>Coordinator:</b> ${esc(S.precepCoordinator)}</p>`:""}
-   ${S.precepProcess?`<p>${esc(S.precepProcess)}</p>`:`<p class="note">Follow Simpson's coordinated placement process. Don't contact sites on your own unless the School of Nursing tells you to.</p>`}</div>
+   ${S.precepProcess?`<p>${esc(S.precepProcess)}</p>`:""}</div>
   <div class="card">
    ${chips("What kind of nursing would you like to explore?","First preferences (same as your interests in My Story)","profile.goals.interests",OPT.interests)}
    ${chips("Any backup choices?","Alternate preferences","precep.alternates",OPT.interests.filter(x=>x!=="Not sure yet"))}
@@ -929,33 +951,77 @@ function viewPrecep(){
 /* ---------- Opportunities ---------- */
 const FAIR_SEED=Math.floor(Math.random()*1e9);
 function fairRank(id){let h=FAIR_SEED;for(const c of id)h=Math.imul(h^c.charCodeAt(0),2654435761)>>>0;return h}
-const OPP_TABS=[["all","All"],["next","What could I qualify for next?"],["jobs","Jobs"],["funding","Help paying for school"],["bls","BLS and ACLS classes"],["training","Other training"]];
+const OPP_TABS=[["all","All opportunities"],["next","Possible next steps"],["jobs","Jobs by type"],["funding","Scholarships and aid"],["bls","BLS and ACLS"],["training","Other education and training"]];
+const JOB_FAMILIES=[
+  ["all","All listed jobs"],
+  ["direct-care","Direct patient care"],
+  ["clinical-support","Clinical and diagnostic support"],
+  ["administrative","Administration and patient access"],
+  ["community","Community, home, and hospice care"],
+  ["student-new-grad","Student and new graduate roles"],
+  ["other","Other jobs"]
+];
+const FUNDING_FAMILIES=[
+  ["all","All financial resources"],
+  ["scholarship","Scholarships and grants"],
+  ["student-aid","Student financial aid"],
+  ["repayment","Loan repayment and forgiveness"],
+  ["loans","Loans and repayment options"],
+  ["other","Other funding"]
+];
+function jobFamily(r){
+  const text=`${r.jobType||""} ${r.title||""}`.toLowerCase();
+  if(/student employment|campus job|student nurse|extern|intern|new grad|residency|per diem rn/.test(text))return "student-new-grad";
+  if(/home health|home care|caregiver|hospice|community health|school nursing/.test(text))return "community";
+  if(/unit clerk|coordinator|patient access|registration|medical scribe|receptionist|front desk/.test(text))return "administrative";
+  if(/nursing assistant|patient care technician|patient sitter|safety observer/.test(text))return "direct-care";
+  if(/medical assistant|phlebotom|emt|technician|transporter|dialysis|research assistant/.test(text))return "clinical-support";
+  return "other";
+}
+function fundingFamily(r){
+  const text=`${r.title||""} ${r.org||""}`.toLowerCase();
+  if(/scholarship|grant/.test(text))return "scholarship";
+  if(/repayment|forgiveness/.test(text))return "repayment";
+  if(/loan/.test(text))return "loans";
+  if(/fafsa|financial aid|student aid/.test(text))return "student-aid";
+  return "other";
+}
 views.opps = (sub) => {
   sub=sub||"all";
   const tabs=`<div class="tabs" role="navigation" aria-label="Opportunity sections">${OPP_TABS.map(([k,l])=>`<a href="#opps-${k}" aria-current="${k===sub}">${l}</a>`).join("")}</div>`;
   if(sub==="next") return `<h1>Opportunities</h1>${tabs}${viewNext()}`;
   const free=!!state._freeOnly;
+  const area=state.profile.about.city||state.profile.goals.locations||"";
   let list=DATA.resources;
   if(sub==="jobs")list=list.filter(r=>r.cat==="job");
   if(sub==="funding")list=list.filter(r=>r.cat==="funding");
   if(sub==="bls")list=list.filter(r=>r.sub==="bls");
   if(sub==="training")list=list.filter(r=>r.cat==="training"&&r.sub!=="bls");
+  if(sub==="jobs"&&state._jobFamily&&state._jobFamily!=="all")list=list.filter(r=>jobFamily(r)===state._jobFamily);
+  if(sub==="funding"&&state._fundingFamily&&state._fundingFamily!=="all")list=list.filter(r=>fundingFamily(r)===state._fundingFamily);
+  if(state._areaOnly&&area)list=list.filter(r=>areaMatches(r.location,area));
   if(free)list=list.filter(r=>["Free","Included with Simpson enrollment"].includes(r.cost)&&!(r.costItems||[]).some(i=>i.amount));
   const over=list.filter(overBudget); if(!state._showOver)list=list.filter(r=>!overBudget(r));
   list=list.map((r,i)=>({r,i,m:goalMatches(r).length,p:r.priority||5,pin:r.pin?0:1,f:r.sub==="bls"?fairRank(r.id):i})).sort((a,b)=>a.pin-b.pin||a.p-b.p||b.m-a.m||a.f-b.f||a.i-b.i).map(x=>x.r);
   const intro = sub==="bls"?`<div class="card tint"><p style="margin-top:0"><b>Tell me whether you need your first class, a renewal, or help checking what your school or employer accepts.</b></p>
-    <p>Tell me whether Simpson or your employer has already arranged this training. You may not need to pay for another class.</p>
+    <p>Tell me whether your school or employer has already arranged this training. You may not need to pay for another class.</p>
     <p><b>Every provider gets an equal chance.</b> Classes are listed in a new random order each time you open WillHelp. No provider pays to be listed or to appear first. Any American Heart Association (AHA) authorized provider can issue a valid card, including ones not listed here. Use the AHA class search to see all of them.</p>
     <p><b>Before you pay, ask two things:</b> does your school or employer require an AHA card (most local nursing programs and hospitals do), and does it accept a skills check done online or by a virtual instructor? Shasta College nursing, for example, says clinical facilities require hands-on practice and testing for renewals and won't accept online-only courses.</p>
     <p class="note" style="margin:0">General CPR is not the same as healthcare-provider BLS. Skills-only sessions are not the same purchase as a full course. ACLS is listed for students who have a verified requirement or goal, not as something every critical care student should buy.</p></div>`
    : sub==="funding"?`<div class="ctx">Help paying for school and help managing debt after school are different. Scholarships, grants, loans, reimbursement, forgiveness, and service-based repayment each work differently, and programs can't always be combined.</div>`:"";
-  return `<h1>Opportunities</h1><p class="lead">Simpson resources first, then Redding, then nearby. Each listing shows its source, status, and date checked.</p>${tabs}
+  return `<h1>Opportunities</h1><p class="lead">Browse jobs, financial aid, certifications, and other training. The current directory is small and regional, not a nationwide job search. Each listing shows its own source, status, and date checked.</p>${tabs}
+  <div class="card"><h2 style="margin-top:0">Your search area</h2>
+   ${field("Enter any city or region. Results only match locations stated on each listing; WillHelp doesn't calculate distance or infer nearby areas.","City or region","profile.about.city",{fix:"first",ph:"Example: Portland, OR or Shasta County"})}
+   <label class="check"><input type="checkbox" data-act-change="areaOnly" ${state._areaOnly?"checked":""}><span>Only show listings whose stated area matches my search</span></label>
+   ${sub==="jobs"?`<label class="f"><span class="flabel">Job category</span><select data-act-change="jobFamily">${JOB_FAMILIES.map(([k,label])=>`<option value="${k}" ${(state._jobFamily||"all")===k?"selected":""}>${label}</option>`).join("")}</select></label>`:""}
+   ${sub==="funding"?`<label class="f"><span class="flabel">Financial resource type</span><select data-act-change="fundingFamily">${FUNDING_FAMILIES.map(([k,label])=>`<option value="${k}" ${(state._fundingFamily||"all")===k?"selected":""}>${label}</option>`).join("")}</select></label>`:""}
+   <p class="note" style="margin-bottom:0">Job categories are broad search filters, not a claim that every job type has a current listing. No match means this small directory has no verified listing in that category or area.</p></div>
   <label class="check card" style="margin:.5rem 0"><input type="checkbox" data-act-change="freeonly" ${free?"checked":""}><span><b>Show only options with no known out-of-pocket cost</b><br><span class="note">Hides anything paid, conditional, or with unverified costs.</span></span></label>
   ${intro}
   ${over.length?`<div class="ctx">${state._showOver?`Showing ${over.length} option${over.length===1?"":"s"} over your training budget (${esc(state.profile.goals.budget)}).`:`${over.length} option${over.length===1?" is":"s are"} hidden because ${over.length===1?"it's":"they're"} over your training budget (${esc(state.profile.goals.budget)}).`} <button class="btn ghost small" data-act="toggleover">${state._showOver?"Hide them":"Show them"}</button></div>`:""}
   ${(goalsList("jobTypes").length||goalsList("locations").length)?"":`<p class="note">Pick job types and locations in <a href="#story-goals">My Story</a> and matching options move to the top.</p>`}
   ${list.length?list.map(oppCard).join(""):`<div class="card"><p style="margin:0">No verified options match right now. If no suitable free option is verified, I'll say so rather than guess.</p></div>`}
-  <p class="note">Every listing here was found on the organization's own site or a job posting on ${fmtDate("2026-11-16")}. "Unverified" means I haven't confirmed it's open today.</p>`;
+  <p class="note">Listings are examples, not recommendations or a complete directory. Check each organization's own site for current openings and requirements. "Unverified" means I haven't confirmed it's open today.</p>`;
 };
 function statusBadge(r){
   const stale=isStale(r.verified);
@@ -1054,17 +1120,19 @@ views.support = () => {
   const groups=[...new Set(DATA.support.map(s=>s.group))];
   return `<h1>Support</h1><p class="lead">I need help today. You don't have to explain anything to browse.</p>
   <div class="warnbox"><b>WillHelp is not an emergency service and nobody monitors it.</b> In an emergency call 911. For a mental health crisis, call or text 988.</div>
+  <p class="note">Support organizations and eligibility vary by school and region. Confirm that a service is available to you before relying on it; some items below are specific to Simpson University or Shasta County.</p>
   <nav class="pill-row" aria-label="Jump to a kind of help" style="margin:.6rem 0 0">${groups.map((g,i)=>`<button type="button" class="pill" data-act="jumpto" data-to="sg${i}">${esc(g)}</button>`).join("")}</nav>
   ${groups.map((g,gi)=>`<h2 id="sg${gi}" tabindex="-1" style="scroll-margin-top:96px">${esc(g)}</h2>`+DATA.support.filter(s=>s.group===g).map(s=>`<div class="card"><h3>${esc(s.name)}</h3><p>${esc(s.detail)}</p>${s.items?`<ul class="sup-list">${s.items.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}${s.note?`<p class="note">${esc(s.note)}</p>`:""}
    <div class="row">${s.phone?`<a class="btn small" href="tel:${esc(s.phone.replace(/[^0-9+]/g,""))}">Call ${esc(s.phone)}</a>`:""}${s.email?`<a class="btn small sec" href="mailto:${esc(s.email)}">Email ${esc(s.email)}</a>`:""}${s.url?`<a class="btn small sec" href="${esc(s.url)}" target="_blank" rel="noopener">Source</a>`:""}</div>
    <p class="note">${s.cost?esc(s.cost)+". ":""}Checked ${fmtDate(s.verified)}${isStale(s.verified)?' <span class="badge b-warn">Needs recheck</span>':""}</p></div>`).join("")).join("")}
-  <p class="note">Simpson's handbook didn't list a campus food pantry or emergency aid fund. If one exists, an administrator can add it.</p>`;
+  <p class="note">A prior review of Simpson's handbook did not identify a campus food pantry or emergency aid fund. This does not describe other schools. Ask your own school about current local support.</p>`;
 };
 
 /* ---------- About ---------- */
 views.about = () => `<h1>About WillHelp</h1>
-  <div class="card"><p style="margin-top:0">Built for Simpson University nursing students in Redding, California. WillHelp prioritizes local resources, California requirements, and opportunities relevant to your stage of nursing school.</p>
-  <p>WillHelp is an independent resource designed to support Simpson University nursing students. It is not an official university service and is not endorsed by Simpson University unless expressly stated.</p>
+  <div class="card"><p style="margin-top:0">WillHelp is an independent planning tool for nursing students across schools and regions. School, program, and location are optional and can be entered by each student. The current directory is limited and regional; it does not search the web or estimate which listings are nearby.</p>
+  <p>Some content is specific to Simpson University's BSN curriculum and California programs. Those pathways are optional examples, not universal requirements or guidance for every school, program, employer, or state.</p>
+  <p>WillHelp is not an official service of Simpson University or any other institution and is not endorsed by Simpson University unless expressly stated.</p>
   <p>WillHelp is inspired by Will Gendron, a nursing instructor. The guidance here is automated. It is not a live conversation with Will, and Will has not personally reviewed, approved, or received anything you enter.</p></div>
   ${tourCTA()}
   <h2>Guidance disclaimer</h2><div class="card note" style="color:var(--ink2)">
@@ -1156,7 +1224,7 @@ function render(){
   const fn=views[view]||views.home;
   document.documentElement.style.setProperty("--scale",state.textScale||1);
   $("#demoBanner").innerHTML=(sharedMode()?`<div class="demo-banner" role="note"><b>Shared computer mode.</b> Your information clears when you close this browser. <button class="btn small sec" data-act="delete-all">Clear now</button></div>`:"");
-  $("#main").innerHTML=fn(sub)+`<footer class="foot">WillHelp is an independent resource designed to support Simpson University nursing students. It is not an official university service and is not endorsed by Simpson University unless expressly stated. Automated guidance, not a conversation with Will. <a href="#about">Disclaimer and privacy</a></footer>`;
+  $("#main").innerHTML=fn(sub)+`<footer class="foot">WillHelp is an independent resource for nursing students, not an official service of Simpson University or any other institution. It is not endorsed by Simpson University unless expressly stated. Automated guidance, not a conversation with Will. <a href="#about">Disclaimer and privacy</a></footer>`;
   const navKey={journey:"home",apps:"home",tour:"home",about:""}[view]??view;
   document.querySelectorAll("nav.main a").forEach(a=>{if(a.dataset.nav===navKey)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
   document.title=`WillHelp: ${({home:"Home",story:"My Story",create:"Create",opps:"Opportunities",support:"Support",journey:"My Nursing Journey",tour:"Tour",apps:"Applications",about:"About"})[view]||"Home"}`;
@@ -1172,7 +1240,6 @@ document.addEventListener("input",e=>{
     setP(state,t.dataset.bind,t.type==="checkbox"?t.checked:t.value);
     {const mk=t.dataset.bind.match(/^profile\.credentials\.(\d+)\.key$/);if(mk){const c=state.profile.credentials[+mk[1]];const k=CRED_KEYS.find(x=>x.key===t.value);if(c&&k&&k.key!=="other"&&!c.name){c.name=k.label.replace(/ \(.*\)$/,"");if(k.key==="bls"&&!c.issuer)c.issuer="American Heart Association";save();render();return}}}
     if(/^profile\.experience\.\d+\.type$/.test(t.dataset.bind)){save();render();return}
-    if(t.dataset.bind==="profile.education.enrolledConfirmed"&&t.checked){const E=state.profile.education;if(!E.school)E.school="Simpson University";if(!E.program)E.program="BSN (pre-licensure)"}
     clearTimeout(saveTimer);saveTimer=setTimeout(save,250);
     if(t.tagName==="SELECT"||t.type==="checkbox"||t.type==="date")save();
   }
@@ -1206,7 +1273,10 @@ document.addEventListener("change",e=>{
   else if(t.dataset.precepcheck){state.precep.checks[t.dataset.precepcheck]=t.checked;save()}
   else if(t.dataset.actChange==="licdone"){const id=t.dataset.id;if(t.checked)state.license.done[id]=new Date().toISOString().slice(0,10);else delete state.license.done[id];save();render()}
   else if(t.dataset.actChange==="freeonly"){state._freeOnly=t.checked;render()}
-  else if(t.dataset.actChange==="import"){const f=t.files[0];if(!f)return;f.text().then(txt=>{try{const o=JSON.parse(txt);if(!o||!o.profile)throw 0;state=deepMerge(blankState(),o);save();render();toast("Backup imported.")}catch(_){toast("That file isn't a WillHelp backup.")}})}
+  else if(t.dataset.actChange==="areaOnly"){state._areaOnly=t.checked;render()}
+  else if(t.dataset.actChange==="jobFamily"){state._jobFamily=t.value;render()}
+  else if(t.dataset.actChange==="fundingFamily"){state._fundingFamily=t.value;render()}
+  else if(t.dataset.actChange==="import"){const f=t.files[0];if(!f)return;f.text().then(txt=>{try{const o=JSON.parse(txt);if(!o||!o.profile)throw 0;state=migrateState(deepMerge(blankState(),o));save();render();toast("Backup imported.")}catch(_){toast("That file isn't a WillHelp backup.")}})}
 });
 document.addEventListener("click",e=>{
   if(e.target.closest(".skip")){e.preventDefault();$("#main").focus();return}
@@ -1225,7 +1295,7 @@ document.addEventListener("click",e=>{
     precepstmt(){const p=state.precep,P=state.profile,E=P.education;if(p.statement&&p.stmtHash===FP.precep()&&!confirmTap("precepstmt","This replaces your statement."))return;
       const first=goalsList("interests").filter(x=>x!=="Not sure yet"),alt=(p.alternates||"").split(", ").filter(Boolean);
       const clin=DATA.curriculum.courses.filter(c=>{const cc=E.courses[c.code];return cc&&cc.clinical&&active(c.code)}).map(c=>c.nick);
-      p.statement=`I'm a ${E.program||"BSN"} student at ${E.school||"Simpson University"}, and I'd like to complete my preceptorship in ${first.length?first.join(" or ").toLowerCase():"[the area you're most drawn to]"}${alt.length?`. My alternate choices are ${alt.join(" and ").toLowerCase()}`:""}.
+      p.statement=`I'm a ${E.program||"nursing program"} student${E.school?` at ${E.school}`:""}, and I'd like to complete my preceptorship in ${first.length?first.join(" or ").toLowerCase():"[the area you're most drawn to]"}${alt.length?`. My alternate choices are ${alt.join(" and ").toLowerCase()}`:""}.
 
 ${clin.length?`My clinical experience so far includes ${clin.join(", ")}. `:""}[One short example from clinical or simulation that shows why this area fits you. No patient details.]
 
@@ -1264,7 +1334,7 @@ During my preceptorship I want to build confidence in [one or two skills you wan
     copycna(){copyText(state.cna.letter)},
     resetcna(){state.cna.letter=cnaLetter();state.cna.letterHash=FP.cna();save();render()},
     saveopp(){const r=DATA.resources.find(x=>x.id===b.dataset.id);state.apps.push({id:uid(),resId:r.id,title:`${r.title}, ${r.org}`,status:"Saved",deadline:"",notes:""});save();render();toast("Saved to your tracker.")},
-    report(){const r=DATA.resources.find(x=>x.id===b.dataset.id);if(!DATA.settings.reportEmail){toast("Reporting isn't set up in this prototype yet. Please tell your instructor.");return}location.href=`mailto:${DATA.settings.reportEmail}?subject=${encodeURIComponent("WillHelp outdated info: "+r.title)}&body=${encodeURIComponent("Listing: "+r.title+"\nWhat looks outdated:\n")}`},
+    report(){const r=DATA.resources.find(x=>x.id===b.dataset.id);if(!DATA.settings.reportEmail){toast("Reporting isn't set up here yet. Please check the source or contact the organization directly.");return}location.href=`mailto:${DATA.settings.reportEmail}?subject=${encodeURIComponent("WillHelp outdated info: "+r.title)}&body=${encodeURIComponent("Listing: "+r.title+"\nWhat looks outdated:\n")}`},
     addapp(){state.apps.push({id:uid(),title:"",status:"Saved"});save();render()},
     rmapp(){state.apps.splice(+b.dataset.i,1);save();render()},
     export(){state.lastExport=new Date().toISOString().slice(0,10);save();const o={...state};delete o._rec;delete o._editing;download(`WillHelp-Backup-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(o,null,2),"application/json");toast("Backup downloaded.")},
